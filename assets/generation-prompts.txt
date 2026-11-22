@@ -1,0 +1,22 @@
+Generated with the built-in image_gen tool, transparent_background=true.
+All four original PNG outputs are copied into this assets directory.
+
+PHOTO (nav-photo.png)
+Use case: stylized-concept. Asset type: one small mobile navigation icon for a private photo metadata app, rendered as a polished custom 3D liquid-glass object. Subject: a single front-facing rounded-square photo frame, with a simple raised mountain silhouette and tiny circular sun, instantly legible at 40px. Thick translucent violet crystal bevels, lilac and bright pink caustics, white glints along the top-left rim, dark purple transparent glass center. Apple Liquid Glass inspired optical depth, sculpted realistic glass, elegant premium minimal 3D icon. Isolated centered on a genuinely transparent background, square canvas, icon occupies 80 percent of canvas, generous clean alpha margin. No text, no letters, no label, no enclosing app tile, no background scene, no ground plane, no cast shadow outside icon, no extra objects. This is the PHOTO icon in a coherent navigation family; use straight-on camera and restrained lilac/pink material.
+
+For each of the remaining three images the complete prompt is the template
+below with SUBJECT replaced verbatim by the corresponding subject.
+
+TEMPLATE
+Use case: stylized-concept. Asset type: one small mobile navigation icon for a private photo metadata app, rendered as a polished custom 3D liquid-glass object. Subject: SUBJECT, instantly legible at 40px. Thick translucent violet crystal bevels, lilac and bright pink caustics, white glints along the top-left rim, dark purple transparent glass center. Apple Liquid Glass inspired optical depth, sculpted realistic glass, elegant premium minimal 3D icon. Isolated centered on a genuinely transparent background, square canvas, icon occupies 80 percent of canvas, generous clean alpha margin. No text, no letters, no label, no enclosing app tile, no background scene, no ground plane, no cast shadow outside icon, no extra objects. This belongs to one coherent navigation icon family: straight-on camera and restrained lilac/pink material.
+
+CLEAN (nav-clean.png)
+a single sculpted four-point sparkle star, with one tiny companion sparkle at the upper right, symbolizing cleaning and purification
+
+DATE (nav-date.png)
+a single front-facing small calendar with two rounded binder tabs at the top, a clear header divider and four tiny raised date dots, absolutely no numbers
+
+SAVE (nav-save.png)
+a single sculpted downward download arrow entering a shallow rounded U-shaped tray, strong simple silhouette
+
+Inactive grayscale is applied with CSS, keeping the same image and its alpha.

@@ -1,1200 +1,398 @@
-/**
- * Photo Metadata Studio — 100% Client-Side Engine
- * Побудовано за палітрою кольорів та дизайн-системою «Photo Metadata Studio».
- * Повна мобільна оптимізація та підтримка тач-інтерфейсів.
- */
-
 "use strict";
 
-const ExifUtils = {
-  degToExifRational(degFloat) {
-    const absDeg = Math.abs(degFloat);
-    const d = Math.floor(absDeg);
-    const mFloat = (absDeg - d) * 60;
-    const m = Math.floor(mFloat);
-    const s = Math.round((mFloat - m) * 60 * 100);
-    return [
-      [d, 1],
-      [m, 1],
-      [s, 100],
-    ];
-  },
-
-  exifRationalToDeg(rationals, ref) {
-    if (!rationals || rationals.length < 3) return null;
-    const d = rationals[0][0] / rationals[0][1];
-    const m = rationals[1][0] / rationals[1][1];
-    const s = rationals[2][0] / rationals[2][1];
-    let deg = d + m / 60 + s / 3600;
-    if (ref === "S" || ref === "W") deg = -deg;
-    return Number(deg.toFixed(6));
-  },
-
-  exifDateToInput(exifDateStr) {
-    if (!exifDateStr || typeof exifDateStr !== "string") return "";
-    const parts = exifDateStr.trim().split(" ");
-    if (parts.length !== 2) return "";
-    const datePart = parts[0].replace(/:/g, "-");
-    const timePart = parts[1].substring(0, 5);
-    return `${datePart}T${timePart}`;
-  },
-
-  inputToExifDate(inputVal) {
-    if (!inputVal) return "";
-    const [datePart, timePart] = inputVal.split("T");
-    const formattedDate = datePart.replace(/-/g, ":");
-    const seconds = timePart.length === 5 ? ":00" : "";
-    return `${formattedDate} ${timePart}${seconds}`;
-  },
-
-  formatBytes(bytes, decimals = 1) {
-    if (bytes === 0) return "0 B";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return (
-      parseFloat((bytes / Math.pow(k, i)).toFixed(decimals)) + " " + sizes[i]
-    );
-  },
-};
-
-class PhotoMetadataStudio {
-  constructor() {
-    this.files = [];
-    this.currentFileIndex = -1;
-    this.piexifAvailable = typeof window.piexif !== "undefined";
-
-    this.cacheElements();
-    this.bindEvents();
-    this.initMobileDrawer();
-    this.renderFilesTable();
-  }
-
-  cacheElements() {
-    // Навігація та мобільний Drawer
-    this.studioSidebar = document.getElementById("studioSidebar");
-    this.sidebarBackdrop = document.getElementById("sidebarBackdrop");
-    this.btnOpenMobileSidebar = document.getElementById("btnOpenMobileSidebar");
-    this.btnCloseMobileSidebar = document.getElementById(
-      "btnCloseMobileSidebar",
-    );
-    this.navItems = document.querySelectorAll(".nav-item");
-    this.viewPanels = document.querySelectorAll(".view-panel");
-    this.mobileActiveFile = document.getElementById("mobileActiveFile");
-    this.mobileActiveFileName = document.getElementById("mobileActiveFileName");
-    this.mobileQueueCount = document.getElementById("mobileQueueCount");
-    this.openPickerButtons = document.querySelectorAll("[data-open-picker]");
-    this.openHelpButtons = document.querySelectorAll("[data-open-help]");
-    this.closeHelpButtons = document.querySelectorAll("[data-close-help]");
-
-    // Шапка
-    this.globalSearchInput = document.getElementById("globalSearchInput");
-    this.filesCountBadge = document.getElementById("filesCountBadge");
-
-    // Головна (Дропзона та Таблиця)
-    this.dropZone = document.getElementById("dropZone");
-    this.fileInput = document.getElementById("fileInput");
-    this.btnBrowse = document.getElementById("btnBrowse");
-    this.btnClearList = document.getElementById("btnClearList");
-    this.filesTableBody = document.getElementById("filesTableBody");
-    this.mobileFilesList = document.getElementById("mobileFilesList");
-
-    // Редактор
-    this.editorPreviewImg = document.getElementById("editorPreviewImg");
-    this.editorEmptyPreview = document.getElementById("editorEmptyPreview");
-    this.editorFileName = document.getElementById("editorFileName");
-    this.editorFileWeight = document.getElementById("editorFileWeight");
-    this.editArtist = document.getElementById("editArtist");
-    this.editCopyright = document.getElementById("editCopyright");
-    this.editImageDescription = document.getElementById("editImageDescription");
-    this.editDateTime = document.getElementById("editDateTime");
-    this.btnSetNowDate = document.getElementById("btnSetNowDate");
-    this.btnClearDate = document.getElementById("btnClearDate");
-    this.editMake = document.getElementById("editMake");
-    this.editModel = document.getElementById("editModel");
-    this.editGpsLat = document.getElementById("editGpsLat");
-    this.editGpsLon = document.getElementById("editGpsLon");
-    this.btnGpsOnlyClear = document.getElementById("btnGpsOnlyClear");
-    this.btnResetCurrentEdits = document.getElementById("btnResetCurrentEdits");
-    this.btnSaveCurrentEdits = document.getElementById("btnSaveCurrentEdits");
-
-    // Метадані
-    this.viewGpsBox = document.getElementById("viewGpsBox");
-    this.viewGpsCoords = document.getElementById("viewGpsCoords");
-    this.viewGpsLink = document.getElementById("viewGpsLink");
-    this.metaTbodyDate = document.getElementById("metaTbodyDate");
-    this.metaTbodyCamera = document.getElementById("metaTbodyCamera");
-    this.metaTbodyAuthor = document.getElementById("metaTbodyAuthor");
-    this.metaTbodyTech = document.getElementById("metaTbodyTech");
-
-    // Очищення
-    this.btnCanvasClean = document.getElementById("btnCanvasClean");
-    this.cleanPresetButtons = document.querySelectorAll("[data-preset]");
-
-    // Експорт
-    this.selectExportFormat = document.getElementById("selectExportFormat");
-    this.qualityControlGroup = document.getElementById("qualityControlGroup");
-    this.rangeJpegQuality = document.getElementById("rangeJpegQuality");
-    this.labelQualityPercent = document.getElementById("labelQualityPercent");
-    this.exportFileName = document.getElementById("exportFileName");
-    this.exportExtensionBadge = document.getElementById("exportExtensionBadge");
-    this.btnVerifyExport = document.getElementById("btnVerifyExport");
-    this.btnDownloadSingle = document.getElementById("btnDownloadSingle");
-    this.diffOriginalList = document.getElementById("diffOriginalList");
-    this.diffModifiedList = document.getElementById("diffModifiedList");
-    this.exportAuditNotice = document.getElementById("exportAuditNotice");
-    this.exportAuditDetails = document.getElementById("exportAuditDetails");
-
-    // Допомога
-    this.btnHelp = document.getElementById("btnHelp");
-    this.helpModal = document.getElementById("helpModal");
-    this.btnCloseModal = document.getElementById("btnCloseModal");
-    this.btnModalCloseAction = document.getElementById("btnModalCloseAction");
-    this.toastContainer = document.getElementById("toastContainer");
-  }
-
-  initMobileDrawer() {
-    if (
-      !this.studioSidebar ||
-      !this.sidebarBackdrop ||
-      !this.btnOpenMobileSidebar ||
-      !this.btnCloseMobileSidebar
-    ) {
-      return;
+/* No uploads, CDNs or storage. Only pixels are carried into the cleaned file.
+ * TIFF dates are embedded in JPEG APP1, PNG eXIf, or WebP EXIF.
+ * Container references: https://www.w3.org/TR/png-3/
+ * https://developers.google.com/speed/webp/docs/riff_container
+ */
+const MetaCodec = (() => {
+  const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0));
+  const text = b => String.fromCharCode(...b);
+  const join = parts => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let offset = 0;
+    for (const part of parts) { out.set(part, offset); offset += part.length; }
+    return out;
+  };
+  const number = (n, bytes = 4, little = false) => {
+    const b = new Uint8Array(bytes), v = new DataView(b.buffer);
+    if (bytes === 2) v.setUint16(0, n, little); else v.setUint32(0, n, little);
+    return b;
+  };
+  const u32 = (b, at, little = false) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(at, little);
+  function crc32(b) {
+    let crc = 0xffffffff;
+    for (const byte of b) {
+      crc ^= byte;
+      for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
     }
-
-    const openMenu = () => {
-      this.studioSidebar.classList.add("drawer-open");
-      this.sidebarBackdrop.classList.add("active");
-      document.body.style.overflow = "hidden"; // Блокування скролу сторінки під меню
-    };
-
-    const closeMenu = () => {
-      this.studioSidebar.classList.remove("drawer-open");
-      this.sidebarBackdrop.classList.remove("active");
-      document.body.style.overflow = "";
-    };
-
-    this.btnOpenMobileSidebar.addEventListener("click", openMenu);
-    this.btnCloseMobileSidebar.addEventListener("click", closeMenu);
-    this.sidebarBackdrop.addEventListener("click", closeMenu);
-
-    // Автозакриття меню на мобільних при кліку на будь-яку вкладку
-    this.navItems.forEach((item) => {
-      item.addEventListener("click", () => {
-        if (window.innerWidth <= 820) {
-          closeMenu();
-        }
-      });
-    });
+    return (crc ^ 0xffffffff) >>> 0;
   }
-
-  bindEvents() {
-    // Перемикання вкладок
-    this.navItems.forEach((item) => {
-      item.addEventListener("click", () => {
-        const targetView = item.getAttribute("data-view");
-        this.switchView(targetView);
-      });
-    });
-
-    this.mobileActiveFile?.addEventListener("click", () =>
-      this.switchView("viewEditor"),
-    );
-
-    // Дропзона
-    this.btnBrowse.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.fileInput.click();
-    });
-    this.openPickerButtons.forEach((button) => {
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        this.fileInput.click();
-      });
-    });
-    this.dropZone.addEventListener("click", () => this.fileInput.click());
-
-    this.dropZone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      this.dropZone.classList.add("dragover");
-    });
-    this.dropZone.addEventListener("dragleave", () =>
-      this.dropZone.classList.remove("dragover"),
-    );
-    this.dropZone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      this.dropZone.classList.remove("dragover");
-      if (e.dataTransfer.files?.length > 0) {
-        this.handleIncomingFiles(e.dataTransfer.files);
+  function tiff(date) {
+    // One IFD0 DateTime plus an Exif IFD with DateTimeOriginal and DateTimeDigitized.
+    const stamp = ascii(date.replace(/-/g, ":").replace("T", " ") + ":00\0");
+    if (stamp.length !== 20) throw new Error("Некоректна дата");
+    const b = new Uint8Array(116), v = new DataView(b.buffer);
+    b.set(ascii("II")); v.setUint16(2, 42, true); v.setUint32(4, 8, true);
+    function entry(at, tag, type, count, value) {
+      v.setUint16(at, tag, true); v.setUint16(at + 2, type, true);
+      v.setUint32(at + 4, count, true); v.setUint32(at + 8, value, true);
+    }
+    v.setUint16(8, 2, true);
+    entry(10, 0x0132, 2, 20, 68);
+    entry(22, 0x8769, 4, 1, 38);
+    v.setUint16(38, 2, true);
+    entry(40, 0x9003, 2, 20, 68);
+    entry(52, 0x9004, 2, 20, 88);
+    // IFD ends at 68; values are intentionally shared where they agree.
+    b.set(stamp, 68); b.set(stamp, 88);
+    return b.slice(0, 108);
+  }
+  function jpeg(b, date) {
+    if (b[0] !== 255 || b[1] !== 216) throw new Error("Некоректний JPEG");
+    const parts = [b.slice(0, 2)];
+    if (date) {
+      const exif = join([ascii("Exif\0\0"), tiff(date)]);
+      parts.push(new Uint8Array([255, 225]), number(exif.length + 2, 2), exif);
+    }
+    let pos = 2;
+    while (pos < b.length) {
+      if (b[pos] !== 255) throw new Error("Пошкоджений JPEG");
+      const marker = b[pos + 1];
+      if (marker === 218 || marker === 217) { parts.push(b.slice(pos)); break; }
+      const length = (b[pos + 2] << 8) | b[pos + 3];
+      if (length < 2 || pos + 2 + length > b.length) throw new Error("Пошкоджений JPEG");
+      if (!(marker >= 224 && marker <= 239) && marker !== 254) parts.push(b.slice(pos, pos + 2 + length));
+      pos += 2 + length;
+    }
+    return join(parts);
+  }
+  function pngChunk(type, data) {
+    const body = join([ascii(type), data]);
+    return join([number(data.length), body, number(crc32(body))]);
+  }
+  function png(b, date) {
+    const parts = [b.slice(0, 8)];
+    let pos = 8;
+    while (pos + 12 <= b.length) {
+      const len = u32(b, pos), type = text(b.slice(pos + 4, pos + 8));
+      if (pos + len + 12 > b.length) throw new Error("Пошкоджений PNG");
+      // Keep only image structure and palette transparency, never source metadata.
+      if (["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].includes(type)) parts.push(b.slice(pos, pos + len + 12));
+      if (type === "IHDR" && date) parts.push(pngChunk("eXIf", tiff(date)));
+      pos += len + 12;
+      if (type === "IEND") break;
+    }
+    return join(parts);
+  }
+  const riffChunk = (type, data) => join([ascii(type), number(data.length, 4, true), data, ...(data.length % 2 ? [new Uint8Array(1)] : [])]);
+  function webp(b, date, width, height) {
+    const chunks = []; let pos = 12, flags = 0, vp8x = null;
+    while (pos + 8 <= b.length) {
+      const type = text(b.slice(pos, pos + 4)), len = u32(b, pos + 4, true);
+      if (pos + 8 + len > b.length) throw new Error("Пошкоджений WebP");
+      const data = b.slice(pos + 8, pos + 8 + len);
+      if (type === "VP8X") { vp8x = data; flags = data[0] & 0x12; }
+      else if (["VP8 ", "VP8L", "ALPH"].includes(type)) {
+        chunks.push(riffChunk(type, data));
+        if (type === "ALPH" || (type === "VP8L" && data.length > 4 && (data[4] & 16))) flags |= 16;
       }
-    });
-
-    this.fileInput.addEventListener("change", (e) => {
-      if (e.target.files?.length > 0) {
-        this.handleIncomingFiles(e.target.files);
-        this.fileInput.value = "";
-      }
-    });
-
-    this.btnClearList.addEventListener("click", () => this.clearAll());
-
-    this.cleanPresetButtons.forEach((button) => {
-      button.addEventListener("click", () =>
-        this.executeCleaningPreset(button.dataset.preset),
-      );
-    });
-
-    // Live-sync полів форми
-    const formFields = [
-      this.editArtist,
-      this.editCopyright,
-      this.editImageDescription,
-      this.editDateTime,
-      this.editMake,
-      this.editModel,
-      this.editGpsLat,
-      this.editGpsLon,
-    ];
-    formFields.forEach((field) => {
-      field.addEventListener("input", () => this.syncStagedEdits());
-    });
-
-    this.btnSetNowDate.addEventListener("click", () => {
-      const now = new Date();
-      this.editDateTime.value = new Date(
-        now.getTime() - now.getTimezoneOffset() * 60000,
-      )
-        .toISOString()
-        .slice(0, 16);
-      this.syncStagedEdits();
-    });
-
-    this.btnClearDate.addEventListener("click", () => {
-      this.editDateTime.value = "";
-      this.syncStagedEdits();
-    });
-
-    this.btnGpsOnlyClear.addEventListener("click", () => {
-      this.editGpsLat.value = "";
-      this.editGpsLon.value = "";
-      this.syncStagedEdits();
-      this.renderMetadataViewer();
-      this.renderFilesTable();
-      this.showToast("Координати GPS очищено", "info");
-    });
-
-    this.btnResetCurrentEdits.addEventListener("click", () => {
-      const file = this.files[this.currentFileIndex];
-      if (!file) return;
-      file.stagedEdits = JSON.parse(JSON.stringify(file.initialStaged));
-      file.isWipedAll = false;
-      file.isModified = false;
-      this.populateEditForm();
-      this.renderMetadataViewer();
-      this.renderFilesTable();
-      this.showToast("Значення скинуто", "info");
-    });
-
-    this.btnSaveCurrentEdits.addEventListener("click", () => {
-      this.syncStagedEdits();
-      this.showToast("Зміни збережено для експорту", "success");
-      this.renderFilesTable();
-      this.renderMetadataViewer();
-    });
-
-    // Очищення Canvas
-    this.btnCanvasClean.addEventListener("click", () => {
-      this.executeCleaningPreset("all");
-      this.showToast("Очищено через Canvas", "success");
-    });
-
-    // Експорт
-    this.selectExportFormat.addEventListener("change", () => {
-      const file = this.files[this.currentFileIndex];
-      if (file) file.exportFormat = this.selectExportFormat.value;
-      this.updateExportFormatUI();
-      this.renderDiff();
-    });
-
-    this.rangeJpegQuality.addEventListener("input", (e) => {
-      this.labelQualityPercent.textContent = `${e.target.value}%`;
-      const file = this.files[this.currentFileIndex];
-      if (file) file.jpegQuality = parseInt(e.target.value, 10) / 100;
-    });
-
-    this.btnDownloadSingle.addEventListener("click", () =>
-      this.downloadActiveFile(),
-    );
-    this.btnVerifyExport.addEventListener("click", () =>
-      this.verifyActiveFileIntegrity(),
-    );
-
-
-    // Допомога / Модальне вікно
-    this.btnHelp.addEventListener("click", () =>
-      this.helpModal.classList.remove("hidden"),
-    );
-    this.openHelpButtons.forEach((button) =>
-      button.addEventListener("click", () => this.helpModal.classList.remove("hidden")),
-    );
-    this.closeHelpButtons.forEach((button) =>
-      button.addEventListener("click", () => this.helpModal.classList.add("hidden")),
-    );
-    this.btnCloseModal.addEventListener("click", () =>
-      this.helpModal.classList.add("hidden"),
-    );
-    this.btnModalCloseAction.addEventListener("click", () =>
-      this.helpModal.classList.add("hidden"),
-    );
-    this.helpModal.addEventListener("click", (e) => {
-      if (e.target === this.helpModal) this.helpModal.classList.add("hidden");
-    });
-
-    // Пошук
-    this.globalSearchInput.addEventListener("input", (e) => {
-      this.filterQueue(e.target.value);
-    });
-  }
-
-  showToast(message, type = "info") {
-    const toast = document.createElement("div");
-    toast.className = `studio-toast toast-${type}`;
-
-    let dotClass = "dot-info";
-    if (type === "success") dotClass = "dot-success";
-    if (type === "error") dotClass = "dot-error";
-    if (type === "warning") dotClass = "dot-warning";
-
-    toast.innerHTML = `<span class="status-dot ${dotClass}"></span><span>${message}</span>`;
-    this.toastContainer.appendChild(toast);
-    setTimeout(() => {
-      toast.style.opacity = "0";
-      toast.style.transition = "opacity 0.2s";
-      setTimeout(() => toast.remove(), 200);
-    }, 3200);
-  }
-
-  switchView(viewId) {
-    if (!document.getElementById(viewId)) return;
-    this.navItems.forEach((item) => {
-      const isActive = item.getAttribute("data-view") === viewId;
-      item.classList.toggle("active", isActive);
-      item.setAttribute("aria-current", isActive ? "page" : "false");
-    });
-    this.viewPanels.forEach((panel) => {
-      panel.classList.toggle("active", panel.id === viewId);
-    });
-
-    if (viewId === "viewExport") {
-      this.renderDiff();
+      pos += 8 + len + (len % 2);
     }
-
-    if (window.matchMedia("(max-width: 820px)").matches) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+    if (date || vp8x) {
+      const ext = new Uint8Array(10); ext[0] = flags | (date ? 8 : 0);
+      for (let i = 0; i < 3; i++) { ext[4 + i] = ((width - 1) >>> (i * 8)) & 255; ext[7 + i] = ((height - 1) >>> (i * 8)) & 255; }
+      chunks.unshift(riffChunk("VP8X", ext));
     }
+    if (date) chunks.push(riffChunk("EXIF", tiff(date)));
+    const body = join([ascii("WEBP"), ...chunks]);
+    return join([ascii("RIFF"), number(body.length, 4, true), body]);
   }
+  async function sanitize(blob, date = "", width = 1, height = 1) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let clean;
+    if (blob.type === "image/jpeg") clean = jpeg(bytes, date);
+    else if (blob.type === "image/png") clean = png(bytes, date);
+    else if (blob.type === "image/webp") clean = webp(bytes, date, width, height);
+    else throw new Error("Браузер не підтримує цей формат експорту");
+    return new Blob([clean], { type: blob.type });
+  }
+  return { sanitize, tiff };
+})();
+window.MetaCodec = MetaCodec;
 
-  async handleIncomingFiles(fileList) {
-    const previousCount = this.files.length;
-    for (const rawFile of Array.from(fileList)) {
-      if (
-        !/\.(jpe?g|png|webp)$/i.test(rawFile.name) &&
-        !["image/jpeg", "image/png", "image/webp"].includes(rawFile.type)
-      ) {
-        this.showToast(`Пропущено: ${rawFile.name}`, "warning");
-        continue;
-      }
-      try {
-        const record = await this.createFileRecord(rawFile);
-        this.files.push(record);
-      } catch (err) {
-        this.showToast(`Помилка: ${rawFile.name}`, "error");
-      }
+const $ = id => document.getElementById(id);
+const icon = name => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS(s.namespaceURI, "use"); use.setAttribute("href", `#i-${name}`); s.append(use); s.setAttribute("aria-hidden", "true"); return s; };
+const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
+const bytes = n => n < 1024 * 1024 ? `${Math.round(n / 1024)} КБ` : `${(n / 1024 / 1024).toFixed(1)} МБ`;
+const dateValue = d => `${d.getFullYear().toString().padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const validDate = s => /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(s) && Number(s.slice(0, 4)) >= 1900 && !Number.isNaN(new Date(s).getTime()) && dateValue(new Date(s)) === s;
+const dateLabel = s => s ? new Intl.DateTimeFormat("uk-UA", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(s)) : "Без дати · метадані порожні";
+const loadImage = blob => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(blob), img = new Image();
+  img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Не вдалося відкрити фото. Спробуйте JPEG, PNG або WebP.")); };
+  img.src = url;
+});
+const encode = (canvas, type, quality = .95) => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Недостатньо пам’яті для цього фото")), type, quality));
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+async function checkStillImage(file, mime) {
+  if (mime === "image/webp") {
+    const b = new Uint8Array(await file.slice(12, 22).arrayBuffer());
+    if (String.fromCharCode(...b.slice(0, 4)) === "VP8X" && (b[8] & 2)) throw new Error("Анімовані фото не підтримуються. Додайте статичний кадр.");
+  }
+  if (mime === "image/png") {
+    let at = 8;
+    while (at + 12 <= file.size) {
+      const b = new Uint8Array(await file.slice(at, at + 8).arrayBuffer());
+      const type = String.fromCharCode(...b.slice(4));
+      if (type === "acTL") throw new Error("Анімовані PNG не підтримуються. Додайте статичний кадр.");
+      if (type === "IDAT" || type === "IEND") break;
+      at += new DataView(b.buffer).getUint32(0) + 12;
     }
-
-    if (this.files.length > 0) {
-      this.renderFilesTable();
-      if (this.currentFileIndex === -1) {
-        this.selectFile(0);
-      }
-      if (this.files.length > previousCount) {
-        this.showToast(`Додано: ${this.files.length - previousCount} фото`, "success");
-      }
-    }
-  }
-
-  createFileRecord(rawFile) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const dataUrl = e.target.result;
-        const img = new Image();
-
-        img.onload = () => {
-          let parsedExif = null;
-          let initialStaged = {
-            artist: "",
-            copyright: "",
-            description: "",
-            dateTime: "",
-            make: "",
-            model: "",
-            lat: null,
-            lon: null,
-          };
-
-          if (
-            this.piexifAvailable &&
-            (rawFile.type === "image/jpeg" ||
-              rawFile.type === "image/jpg" ||
-              /\.jpe?g$/i.test(rawFile.name))
-          ) {
-            try {
-              parsedExif = window.piexif.load(dataUrl);
-              const z = parsedExif["0th"] || {};
-              const ex = parsedExif["Exif"] || {};
-              const gps = parsedExif["GPS"] || {};
-
-              initialStaged.artist = z[window.piexif.ImageIFD.Artist] || "";
-              initialStaged.copyright =
-                z[window.piexif.ImageIFD.Copyright] || "";
-              initialStaged.description =
-                z[window.piexif.ImageIFD.ImageDescription] || "";
-              initialStaged.dateTime =
-                ex[window.piexif.ExifIFD.DateTimeOriginal] ||
-                z[window.piexif.ImageIFD.DateTime] ||
-                "";
-              initialStaged.make = z[window.piexif.ImageIFD.Make] || "";
-              initialStaged.model = z[window.piexif.ImageIFD.Model] || "";
-
-              if (
-                gps[window.piexif.GPSIFD.GPSLatitude] &&
-                gps[window.piexif.GPSIFD.GPSLongitude]
-              ) {
-                initialStaged.lat = ExifUtils.exifRationalToDeg(
-                  gps[window.piexif.GPSIFD.GPSLatitude],
-                  gps[window.piexif.GPSIFD.GPSLatitudeRef],
-                );
-                initialStaged.lon = ExifUtils.exifRationalToDeg(
-                  gps[window.piexif.GPSIFD.GPSLongitude],
-                  gps[window.piexif.GPSIFD.GPSLongitudeRef],
-                );
-              }
-            } catch (err) {
-              parsedExif = null;
-            }
-          }
-
-          resolve({
-            id: "file_" + Math.random().toString(36).substr(2, 9),
-            originalFile: rawFile,
-            name: rawFile.name,
-            baseName:
-              rawFile.name.substring(0, rawFile.name.lastIndexOf(".")) ||
-              rawFile.name,
-            originalExtension:
-              rawFile.name
-                .substring(rawFile.name.lastIndexOf("."))
-                .toLowerCase() || ".jpg",
-            size: rawFile.size,
-            type: rawFile.type || "image/jpeg",
-            width: img.naturalWidth,
-            height: img.naturalHeight,
-            originalDataUrl: dataUrl,
-            parsedExif: parsedExif,
-            initialStaged: JSON.parse(JSON.stringify(initialStaged)),
-            stagedEdits: JSON.parse(JSON.stringify(initialStaged)),
-            isModified: false,
-            isWipedAll: false,
-            exportFormat: "jpeg",
-            jpegQuality: 0.95,
-          });
-        };
-        img.onerror = () =>
-          reject(new Error("Не вдалося декодувати зображення"));
-        img.src = dataUrl;
-      };
-      reader.onerror = () => reject(new Error("Помилка читання файлу"));
-      reader.readAsDataURL(rawFile);
-    });
-  }
-
-  renderFilesTable() {
-    if (this.files.length === 0) {
-      this.filesTableBody.innerHTML = `<tr><td colspan="5" class="table-empty-row">Файлів ще не додано. Виберіть фотографії вище.</td></tr>`;
-      this.renderMobileFilesList();
-      this.updateQueueSummary();
-      return;
-    }
-
-    this.filesTableBody.innerHTML = "";
-    this.files.forEach((file, index) => {
-      const tr = document.createElement("tr");
-      tr.setAttribute("data-index", index);
-      if (index === this.currentFileIndex) tr.classList.add("table-row-active");
-
-      let statusHtml = '<span class="status-dot dot-muted"></span>Очікує';
-      if (file.isWipedAll) {
-        statusHtml = '<span class="status-dot dot-success"></span>Очищено';
-      } else if (file.isModified) {
-        statusHtml = '<span class="status-dot dot-info"></span>Змінено';
-      } else if (file.initialStaged.lat || file.initialStaged.make) {
-        statusHtml = '<span class="status-dot dot-warning"></span>Містить EXIF';
-      }
-
-      const safeName = this.escapeHtml(file.name);
-      tr.innerHTML = `
-        <td>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-            <span class="filename-text">${safeName}</span>
-          </div>
-        </td>
-        <td>${ExifUtils.formatBytes(file.size)}</td>
-        <td>${file.originalExtension.replace(".", "").toUpperCase()}</td>
-        <td>${statusHtml}</td>
-        <td class="text-right">
-          <button type="button" class="btn btn-ghost btn-sm btn-delete-row" title="Видалити">&times;</button>
-        </td>
-      `;
-
-      tr.addEventListener("click", (e) => {
-        if (!e.target.classList.contains("btn-delete-row")) {
-          this.selectFile(index);
-        }
-      });
-
-      tr.querySelector(".btn-delete-row").addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.removeFile(index);
-      });
-
-      this.filesTableBody.appendChild(tr);
-    });
-
-    this.renderMobileFilesList();
-    this.updateQueueSummary();
-  }
-
-  renderMobileFilesList() {
-    if (!this.mobileFilesList) return;
-    this.mobileFilesList.innerHTML = "";
-
-    if (this.files.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "mobile-queue-empty";
-      empty.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2Z"/></svg><span>Тут зʼявляться ваші фото</span>`;
-      this.mobileFilesList.appendChild(empty);
-      return;
-    }
-
-    this.files.forEach((file, index) => {
-      const card = document.createElement("article");
-      card.className = "mobile-file-card";
-      card.dataset.index = index;
-      if (index === this.currentFileIndex) card.classList.add("is-active");
-      card.tabIndex = 0;
-      card.setAttribute("role", "button");
-      card.setAttribute("aria-label", `Відкрити ${file.name}`);
-
-      const thumb = document.createElement("img");
-      thumb.className = "mobile-file-thumb";
-      thumb.src = file.originalDataUrl;
-      thumb.alt = "";
-
-      const body = document.createElement("div");
-      body.className = "mobile-file-body";
-      const title = document.createElement("strong");
-      title.textContent = file.name;
-      title.title = file.name;
-      const meta = document.createElement("span");
-      meta.textContent = `${ExifUtils.formatBytes(file.size)} · ${file.originalExtension.slice(1).toUpperCase()}`;
-      const status = document.createElement("small");
-      const fileStatus = this.getFileStatus(file);
-      status.className = `mobile-file-status ${fileStatus.className}`;
-      status.textContent = fileStatus.label;
-      body.append(title, meta, status);
-
-      const remove = document.createElement("button");
-      remove.className = "mobile-file-remove";
-      remove.type = "button";
-      remove.setAttribute("aria-label", `Видалити ${file.name}`);
-      remove.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12M9 7V5h6v2m-7 0 .8 12h6.4L16 7M10 11v4m4-4v4"/></svg>`;
-      remove.addEventListener("click", (event) => {
-        event.stopPropagation();
-        this.removeFile(index);
-      });
-
-      const openFile = () => this.selectFile(index);
-      card.addEventListener("click", openFile);
-      card.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          openFile();
-        }
-      });
-      card.append(thumb, body, remove);
-      this.mobileFilesList.appendChild(card);
-    });
-  }
-
-  updateQueueSummary() {
-    const total = this.files.length;
-    this.filesCountBadge.textContent = `${total} ${this.pluralizePhotos(total)}`;
-    this.btnClearList.disabled = total === 0;
-    if (this.mobileQueueCount) {
-      this.mobileQueueCount.textContent = total
-        ? `${total} ${this.pluralizePhotos(total)}`
-        : "Нова сесія";
-    }
-  }
-
-  getFileStatus(file) {
-    if (file.isWipedAll) return { label: "Очищено", className: "is-clean" };
-    if (file.isModified) return { label: "Змінено", className: "is-edited" };
-    if (file.initialStaged.lat !== null || file.initialStaged.make) {
-      return { label: "Є метадані", className: "has-data" };
-    }
-    return { label: "Готово", className: "is-ready" };
-  }
-
-  pluralizePhotos(total) {
-    if (total % 10 === 1 && total % 100 !== 11) return "фото";
-    return "фото";
-  }
-
-  filterQueue(searchValue = "") {
-    const term = searchValue.toLowerCase().trim();
-    this.filesTableBody.querySelectorAll("tr[data-index]").forEach((row) => {
-      const name = row.querySelector(".filename-text")?.textContent.toLowerCase() || "";
-      row.style.display = name.includes(term) ? "" : "none";
-    });
-    this.mobileFilesList?.querySelectorAll("[data-index]").forEach((card) => {
-      const file = this.files[Number(card.dataset.index)];
-      card.hidden = !file?.name.toLowerCase().includes(term);
-    });
-  }
-
-  selectFile(index) {
-    if (index < 0 || index >= this.files.length) return;
-    this.currentFileIndex = index;
-    const file = this.files[index];
-
-    this.editorPreviewImg.src = file.originalDataUrl;
-    this.editorPreviewImg.classList.remove("hidden");
-    this.editorEmptyPreview.classList.add("hidden");
-    this.editorFileName.textContent = file.name;
-    this.editorFileWeight.textContent = `${ExifUtils.formatBytes(file.size)} • ${file.width}×${file.height}`;
-    if (this.mobileActiveFile && this.mobileActiveFileName) {
-      this.mobileActiveFile.classList.remove("hidden");
-      this.mobileActiveFileName.textContent = file.name;
-      this.mobileActiveFileName.title = file.name;
-    }
-
-    this.populateEditForm();
-    this.renderMetadataViewer();
-    this.updateExportFormatUI();
-    this.exportFileName.value = file.baseName + "_ready";
-    this.exportAuditNotice.classList.add("hidden");
-
-    this.renderFilesTable();
-  }
-
-  removeFile(index) {
-    this.files.splice(index, 1);
-    if (this.files.length === 0) {
-      this.clearAll();
-    } else {
-      this.selectFile(Math.max(0, index - 1));
-    }
-  }
-
-  clearAll() {
-    this.files = [];
-    this.currentFileIndex = -1;
-    this.updateQueueSummary();
-    this.editorPreviewImg.src = "";
-    this.editorPreviewImg.classList.add("hidden");
-    this.editorEmptyPreview.classList.remove("hidden");
-    this.editorFileName.textContent = "—";
-    this.editorFileWeight.textContent = "—";
-    this.mobileActiveFile?.classList.add("hidden");
-    if (this.mobileActiveFileName) this.mobileActiveFileName.textContent = "Фото не вибрано";
-    [
-      this.editArtist,
-      this.editCopyright,
-      this.editImageDescription,
-      this.editDateTime,
-      this.editMake,
-      this.editModel,
-      this.editGpsLat,
-      this.editGpsLon,
-      this.exportFileName,
-    ].forEach((field) => {
-      field.value = "";
-    });
-    [this.metaTbodyDate, this.metaTbodyCamera, this.metaTbodyAuthor, this.metaTbodyTech].forEach((tbody) => {
-      tbody.innerHTML = `<tr><td class="empty-cell">Відсутні</td></tr>`;
-    });
-    this.viewGpsBox.classList.add("hidden");
-    this.exportAuditNotice.classList.add("hidden");
-    this.diffOriginalList.innerHTML = "<li>Немає файлу</li>";
-    this.diffModifiedList.innerHTML = "<li>Готово до налаштування</li>";
-    this.renderFilesTable();
-  }
-
-  syncStagedEdits() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    const wasWipedAll = file.isWipedAll;
-
-    file.stagedEdits.artist = this.editArtist.value.trim();
-    file.stagedEdits.copyright = this.editCopyright.value.trim();
-    file.stagedEdits.description = this.editImageDescription.value.trim();
-    file.stagedEdits.dateTime = this.editDateTime.value
-      ? ExifUtils.inputToExifDate(this.editDateTime.value)
-      : "";
-    file.stagedEdits.make = this.editMake.value.trim();
-    file.stagedEdits.model = this.editModel.value.trim();
-
-    const lat = parseFloat(this.editGpsLat.value);
-    const lon = parseFloat(this.editGpsLon.value);
-    const validCoordinates =
-      Number.isFinite(lat) &&
-      Number.isFinite(lon) &&
-      lat >= -90 &&
-      lat <= 90 &&
-      lon >= -180 &&
-      lon <= 180;
-    file.stagedEdits.lat = validCoordinates ? lat : null;
-    file.stagedEdits.lon = validCoordinates ? lon : null;
-
-    const fieldsAreEmpty = Object.values(file.stagedEdits).every(
-      (value) => value === "" || value === null,
-    );
-    if (wasWipedAll && fieldsAreEmpty) {
-      file.isModified = true;
-      file.isWipedAll = true;
-    } else {
-      file.isModified = !this.stagedEditsEqual(file.stagedEdits, file.initialStaged);
-      file.isWipedAll = false;
-    }
-  }
-
-  populateEditForm() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    this.editArtist.value = file.stagedEdits.artist || "";
-    this.editCopyright.value = file.stagedEdits.copyright || "";
-    this.editImageDescription.value = file.stagedEdits.description || "";
-    this.editDateTime.value = ExifUtils.exifDateToInput(
-      file.stagedEdits.dateTime,
-    );
-    this.editMake.value = file.stagedEdits.make || "";
-    this.editModel.value = file.stagedEdits.model || "";
-    this.editGpsLat.value =
-      file.stagedEdits.lat !== null ? file.stagedEdits.lat : "";
-    this.editGpsLon.value =
-      file.stagedEdits.lon !== null ? file.stagedEdits.lon : "";
-  }
-
-  renderMetadataViewer() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    this.metaTbodyDate.innerHTML = "";
-    this.metaTbodyCamera.innerHTML = "";
-    this.metaTbodyAuthor.innerHTML = "";
-    this.metaTbodyTech.innerHTML = "";
-    this.viewGpsBox.classList.add("hidden");
-
-    const addRow = (tbody, k, v) => {
-      const tr = document.createElement("tr");
-      const key = document.createElement("td");
-      const value = document.createElement("td");
-      key.textContent = k;
-      value.textContent = v;
-      tr.append(key, value);
-      tbody.appendChild(tr);
-    };
-
-    addRow(
-      this.metaTbodyTech,
-      "Роздільна здатність",
-      `${file.width} × ${file.height} px`,
-    );
-    addRow(
-      this.metaTbodyTech,
-      "Розмір файлу",
-      ExifUtils.formatBytes(file.size),
-    );
-    addRow(this.metaTbodyTech, "MIME тип", file.type);
-
-    if (file.stagedEdits.dateTime)
-      addRow(this.metaTbodyDate, "Дата зйомки", file.stagedEdits.dateTime);
-    if (file.stagedEdits.make)
-      addRow(this.metaTbodyCamera, "Виробник", file.stagedEdits.make);
-    if (file.stagedEdits.model)
-      addRow(this.metaTbodyCamera, "Модель", file.stagedEdits.model);
-    if (file.stagedEdits.artist)
-      addRow(this.metaTbodyAuthor, "Автор", file.stagedEdits.artist);
-    if (file.stagedEdits.copyright)
-      addRow(this.metaTbodyAuthor, "Копірайт", file.stagedEdits.copyright);
-
-    if (file.stagedEdits.lat !== null && file.stagedEdits.lon !== null) {
-      this.viewGpsBox.classList.remove("hidden");
-      this.viewGpsCoords.textContent = `${file.stagedEdits.lat}, ${file.stagedEdits.lon}`;
-      this.viewGpsLink.href = `https://www.openstreetmap.org/?mlat=${file.stagedEdits.lat}&mlon=${file.stagedEdits.lon}#map=16/${file.stagedEdits.lat}/${file.stagedEdits.lon}`;
-    }
-
-    [this.metaTbodyDate, this.metaTbodyCamera, this.metaTbodyAuthor].forEach((tbody) => {
-      if (!tbody.children.length) {
-        const row = document.createElement("tr");
-        const cell = document.createElement("td");
-        cell.className = "empty-cell";
-        cell.textContent = "Відсутні";
-        row.appendChild(cell);
-        tbody.appendChild(row);
-      }
-    });
-  }
-
-  executeCleaningPreset(preset) {
-    const file = this.files[this.currentFileIndex];
-    if (!file) {
-      this.showToast("Спочатку виберіть фотографію", "warning");
-      return;
-    }
-
-    if (preset === "all") {
-      file.stagedEdits = {
-        artist: "",
-        copyright: "",
-        description: "",
-        dateTime: "",
-        make: "",
-        model: "",
-        lat: null,
-        lon: null,
-      };
-      file.isWipedAll = true;
-      file.isModified = true;
-      this.showToast("Метадані повністю очищено", "success");
-    } else if (preset === "gps") {
-      file.stagedEdits.lat = null;
-      file.stagedEdits.lon = null;
-      file.isModified = true;
-      this.showToast("GPS координати видалено", "info");
-    } else if (preset === "device") {
-      file.stagedEdits.make = "";
-      file.stagedEdits.model = "";
-      file.isModified = true;
-      this.showToast("Дані пристрою видалено", "info");
-    } else if (preset === "author") {
-      file.stagedEdits.artist = "";
-      file.stagedEdits.copyright = "";
-      file.stagedEdits.description = "";
-      file.isModified = true;
-      this.showToast("Авторські поля видалено", "info");
-    }
-
-    this.populateEditForm();
-    this.renderMetadataViewer();
-    this.renderFilesTable();
-    this.updateExportFormatUI();
-    this.renderDiff();
-    this.exportAuditNotice.classList.add("hidden");
-  }
-
-  updateExportFormatUI() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    this.selectExportFormat.value = file.exportFormat;
-    this.rangeJpegQuality.value = Math.round(file.jpegQuality * 100);
-    this.labelQualityPercent.textContent = `${this.rangeJpegQuality.value}%`;
-
-    const isJpeg =
-      file.exportFormat === "jpeg" ||
-      (file.exportFormat === "original" &&
-        /jpe?g$/i.test(file.originalExtension));
-    this.qualityControlGroup.style.display = isJpeg ? "flex" : "none";
-    this.exportExtensionBadge.textContent =
-      this.getOutputExtension(file);
-  }
-
-  async buildTargetDataUrl(file) {
-    const formatChoice = file.exportFormat;
-
-    let baseJpegDataUrl = null;
-    const isSourceJpeg =
-      file.type === "image/jpeg" ||
-      file.type === "image/jpg" ||
-      /\.jpe?g$/i.test(file.name);
-
-    if (formatChoice === "jpeg" || !isSourceJpeg) {
-      baseJpegDataUrl = await this.rasterizeToJpeg(
-        file.originalDataUrl,
-        file.jpegQuality,
-      );
-    } else {
-      baseJpegDataUrl = file.originalDataUrl;
-    }
-
-    if (file.isWipedAll) {
-      if (this.piexifAvailable && (formatChoice === "jpeg" || isSourceJpeg)) {
-        try {
-          return window.piexif.remove(baseJpegDataUrl);
-        } catch (e) {
-          return baseJpegDataUrl;
-        }
-      }
-      return baseJpegDataUrl;
-    }
-
-    if (this.piexifAvailable && (formatChoice === "jpeg" || isSourceJpeg)) {
-      try {
-        const cleanBase = window.piexif.remove(baseJpegDataUrl);
-        const newExif = {
-          "0th": {},
-          Exif: {},
-          GPS: {},
-          "1st": {},
-          thumbnail: null,
-        };
-
-        if (file.stagedEdits.artist)
-          newExif["0th"][window.piexif.ImageIFD.Artist] =
-            file.stagedEdits.artist;
-        if (file.stagedEdits.copyright)
-          newExif["0th"][window.piexif.ImageIFD.Copyright] =
-            file.stagedEdits.copyright;
-        if (file.stagedEdits.description)
-          newExif["0th"][window.piexif.ImageIFD.ImageDescription] =
-            file.stagedEdits.description;
-        if (file.stagedEdits.make)
-          newExif["0th"][window.piexif.ImageIFD.Make] = file.stagedEdits.make;
-        if (file.stagedEdits.model)
-          newExif["0th"][window.piexif.ImageIFD.Model] = file.stagedEdits.model;
-
-        if (file.stagedEdits.dateTime) {
-          newExif["Exif"][window.piexif.ExifIFD.DateTimeOriginal] =
-            file.stagedEdits.dateTime;
-          newExif["0th"][window.piexif.ImageIFD.DateTime] =
-            file.stagedEdits.dateTime;
-        }
-
-        if (file.stagedEdits.lat !== null && file.stagedEdits.lon !== null) {
-          newExif["GPS"][window.piexif.GPSIFD.GPSVersionID] = [2, 2, 0, 0];
-          newExif["GPS"][window.piexif.GPSIFD.GPSLatitudeRef] =
-            file.stagedEdits.lat >= 0 ? "N" : "S";
-          newExif["GPS"][window.piexif.GPSIFD.GPSLatitude] =
-            ExifUtils.degToExifRational(file.stagedEdits.lat);
-          newExif["GPS"][window.piexif.GPSIFD.GPSLongitudeRef] =
-            file.stagedEdits.lon >= 0 ? "E" : "W";
-          newExif["GPS"][window.piexif.GPSIFD.GPSLongitude] =
-            ExifUtils.degToExifRational(file.stagedEdits.lon);
-        }
-
-        const exifBytes = window.piexif.dump(newExif);
-        return window.piexif.insert(exifBytes, cleanBase);
-      } catch (err) {
-        console.warn("EXIF injection fallback:", err);
-        return baseJpegDataUrl;
-      }
-    }
-
-    // PNG/WebP cannot receive EXIF through piexif. If the user changed or
-    // removed metadata, export a clean JPEG instead of silently returning the
-    // untouched source under a misleading filename.
-    if (!isSourceJpeg && (file.isModified || file.isWipedAll)) {
-      return baseJpegDataUrl;
-    }
-
-    return file.originalDataUrl;
-  }
-
-  rasterizeToJpeg(sourceDataUrl, quality) {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
-        const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0);
-        resolve(canvas.toDataURL("image/jpeg", quality));
-      };
-      img.src = sourceDataUrl;
-    });
-  }
-
-  async downloadActiveFile() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    this.syncStagedEdits();
-    const resultDataUrl = await this.buildTargetDataUrl(file);
-    const targetExt = this.getOutputExtension(file);
-    const finalName =
-      (this.exportFileName.value.trim() || file.baseName) + targetExt;
-
-    const saveResult = await this.saveForDevice(resultDataUrl, finalName);
-    if (saveResult.cancelled) {
-      this.showToast("Експорт скасовано", "info");
-      return;
-    }
-    this.showToast(
-      saveResult.shared
-        ? "Відкрито меню iPhone — виберіть «Зберегти у Файли»"
-        : `Експортовано: ${finalName}`,
-      "success",
-    );
-  }
-
-  async verifyActiveFileIntegrity() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    this.syncStagedEdits();
-    const resultDataUrl = await this.buildTargetDataUrl(file);
-
-    this.exportAuditNotice.classList.remove("hidden");
-
-    if (file.isWipedAll) {
-      this.exportAuditDetails.textContent =
-        "Усі службові EXIF/GPS чанки повністю відсутні у файлі.";
-      return;
-    }
-
-    try {
-      const readBack = window.piexif.load(resultDataUrl);
-      const author =
-        readBack["0th"]?.[window.piexif.ImageIFD.Artist] || "[Порожньо]";
-      const make =
-        readBack["0th"]?.[window.piexif.ImageIFD.Make] || "[Порожньо]";
-      const hasGps = readBack["GPS"]?.[window.piexif.GPSIFD.GPSLatitude]
-        ? "Присутні"
-        : "Відсутні";
-
-      this.exportAuditDetails.textContent =
-        `Формат: ${file.exportFormat.toUpperCase()} • ` +
-        `Автор: ${author} • Камера: ${make} • GPS: ${hasGps}`;
-    } catch (e) {
-      this.exportAuditDetails.textContent =
-        "EXIF структури не виявлено (чистий потік).";
-    }
-  }
-
-  async saveForDevice(dataUrl, filename) {
-    const response = await fetch(dataUrl);
-    return this.saveBlobForDevice(await response.blob(), filename);
-  }
-
-  async saveBlobForDevice(blob, filename) {
-    const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
-
-    // iOS Safari does not reliably honour the download attribute. The native
-    // share sheet gives the person an explicit "Save to Files" path instead.
-    if (isAppleMobile && navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-      try {
-        await navigator.share({ files: [file], title: filename });
-        return { shared: true, cancelled: false };
-      } catch (error) {
-        if (error?.name === "AbortError") return { shared: false, cancelled: true };
-      }
-    }
-
-    const objectUrl = URL.createObjectURL(blob);
-    this.triggerDownload(objectUrl, filename);
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    return { shared: false, cancelled: false };
-  }
-
-  triggerDownload(url, filename) {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  }
-
-  renderDiff() {
-    const file = this.files[this.currentFileIndex];
-    if (!file) return;
-
-    this.diffOriginalList.innerHTML = "";
-    this.diffModifiedList.innerHTML = "";
-
-    const addDiff = (title, origVal, modVal) => {
-      const liOrig = document.createElement("li");
-      liOrig.textContent = `${title}: ${origVal || "[немає]"}`;
-      this.diffOriginalList.appendChild(liOrig);
-
-      const liMod = document.createElement("li");
-      if (!modVal && origVal) {
-        liMod.className = "diff-removed";
-        liMod.textContent = `${title}: [видалено]`;
-      } else if (modVal && !origVal) {
-        liMod.className = "diff-added";
-        liMod.textContent = `${title}: ${modVal}`;
-      } else if (modVal !== origVal) {
-        liMod.className = "diff-changed";
-        liMod.textContent = `${title}: ${modVal}`;
-      } else {
-        liMod.textContent = `${title}: ${modVal || "[порожньо]"}`;
-      }
-      this.diffModifiedList.appendChild(liMod);
-    };
-
-    const orig = file.initialStaged;
-    const cur = file.stagedEdits;
-
-    addDiff(
-      "Формат",
-      file.originalExtension.toUpperCase(),
-      file.exportFormat.toUpperCase(),
-    );
-    addDiff("Автор", orig.artist, cur.artist);
-    addDiff("Камера", orig.model, cur.model);
-    addDiff("Дата", orig.dateTime, cur.dateTime);
-    addDiff(
-      "GPS",
-      orig.lat !== null && orig.lon !== null ? `${orig.lat}, ${orig.lon}` : null,
-      cur.lat !== null && cur.lon !== null ? `${cur.lat}, ${cur.lon}` : null,
-    );
-  }
-
-  stagedEditsEqual(first, second) {
-    return JSON.stringify(first) === JSON.stringify(second);
-  }
-
-  getOutputExtension(file) {
-    const isSourceJpeg = /\.jpe?g$/i.test(file.name);
-    if (
-      file.exportFormat === "jpeg" ||
-      (!isSourceJpeg && (file.isModified || file.isWipedAll))
-    ) {
-      return ".jpg";
-    }
-    return file.originalExtension;
-  }
-
-  escapeHtml(value) {
-    const element = document.createElement("span");
-    element.textContent = value;
-    return element.innerHTML;
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  window.app = new PhotoMetadataStudio();
-});
+class MetaApp {
+  constructor() {
+    this.photos = []; this.step = 0; this.mode = "batch"; this.busy = false; this.saving = null; this.saveURL = null;
+    this.toastTimer = null;
+    $("batchDate").value = dateValue(new Date());
+    $("uploadButton").onclick = () => $("fileInput").click();
+    $("fileInput").onchange = e => { this.addFiles(e.target.files); e.target.value = ""; };
+    $("clearButton").onclick = () => this.clear();
+    $("cleanAllButton").onclick = () => this.cleanAll();
+    $("nextButton").onclick = () => this.go(this.step + 1);
+    document.querySelector(".brand").onclick = e => { e.preventDefault(); this.go(0); };
+    document.querySelectorAll("[data-step]").forEach(b => b.onclick = () => this.go(Number(b.dataset.step)));
+    $("batchMode").onclick = () => this.setMode("batch");
+    $("manualMode").onclick = () => this.setMode("manual");
+    $("applyDateButton").onclick = () => this.applyDates();
+    $("batchDate").oninput = () => { $("batchDateStatus").hidden = true; };
+    $("resetDatesButton").onclick = () => { this.photos.forEach(p => { p.date = ""; p.saved = false; }); $("batchDateStatus").hidden = true; this.render(); this.toast("Дати прибрано з усіх фото"); };
+    $("exportFormat").onchange = () => { this.photos.forEach(p => p.saved = false); this.render(); };
+    $("quality").oninput = () => { $("qualityValue").value = `${$("quality").value}%`; this.photos.forEach(p => p.saved = false); };
+    $("helpButton").onclick = () => $("helpDialog").showModal();
+    document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => $(b.dataset.close).close());
+    document.querySelectorAll("dialog").forEach(d => { d.addEventListener("close", () => { document.body.style.overflow = ""; }); d.addEventListener("click", e => { if (e.target === d && e.clientY < d.getBoundingClientRect().top) d.close(); }); });
+    $("saveDialog").addEventListener("close", () => { if (this.saveURL) URL.revokeObjectURL(this.saveURL); this.saveURL = null; this.saving = null; $("savePreview").removeAttribute("src"); });
+    $("shareButton").onclick = () => this.share();
+    $("saveLink").onclick = () => { if (this.saving) this.markSaved(this.saving.photo); };
+    $("uploadButton").ondragover = e => { e.preventDefault(); $("uploadButton").classList.add("dragover"); };
+    $("uploadButton").ondragleave = () => $("uploadButton").classList.remove("dragover");
+    $("uploadButton").ondrop = e => { e.preventDefault(); $("uploadButton").classList.remove("dragover"); this.addFiles(e.dataTransfer.files); };
+    window.addEventListener("beforeunload", e => { if (this.photos.length) { e.preventDefault(); e.returnValue = ""; } });
+    this.render();
+  }
+  toast(message) { $("toast").textContent = message; $("toast").hidden = false; clearTimeout(this.toastTimer); this.toastTimer = setTimeout(() => $("toast").hidden = true, 4500); }
+  allClean() { return this.photos.length > 0 && this.photos.every(p => p.clean); }
+  allowed(step) { return !this.busy && (step === 0 || (step === 1 && this.photos.length > 0) || (step >= 2 && step <= 3 && this.allClean())); }
+  go(step) {
+    if (!this.allowed(step)) return;
+    this.step = step; this.render(); window.scrollTo({ top: 0, behavior: "instant" });
+    $(`title-${step}`).focus({ preventScroll: true });
+  }
+  setMode(mode) { this.mode = mode; this.renderDates(); }
+  async addFiles(files) {
+    if (this.busy) return;
+    this.busy = true; this.render(); let added = 0, errors = [];
+    try {
+      for (const file of Array.from(files)) {
+        let thumbnailURL;
+        try {
+          const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+          const mime = header[0] === 255 && header[1] === 216 ? "image/jpeg" : header[0] === 137 && header[1] === 80 && header[2] === 78 && header[3] === 71 ? "image/png" : String.fromCharCode(...header.slice(0, 4)) === "RIFF" && String.fromCharCode(...header.slice(8, 12)) === "WEBP" ? "image/webp" : "";
+          if (!mime) throw new Error("Підтримуються JPEG, PNG та WebP. HEIC конвертуйте в JPEG.");
+          await checkStillImage(file, mime);
+          if (this.photos.some(p => p.name === file.name && p.size === file.size && p.modified === file.lastModified)) continue;
+          const img = await loadImage(file);
+          if (!img.naturalWidth || img.naturalWidth * img.naturalHeight > 40000000) throw new Error("Фото перевищує 40 Мп. Зменште його розмір і спробуйте ще раз.");
+          const canvas = document.createElement("canvas"), ratio = Math.min(1, 240 / Math.max(img.naturalWidth, img.naturalHeight));
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio)); canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          thumbnailURL = URL.createObjectURL(await encode(canvas, "image/jpeg", .8)); canvas.width = canvas.height = 0;
+          this.photos.push({ id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, file, name: file.name, size: file.size, modified: file.lastModified, mime, width: img.naturalWidth, height: img.naturalHeight, thumbnailURL, clean: null, date: "", saved: false, error: "" });
+          added++; this.renderUpload();
+        } catch (error) { if (thumbnailURL) URL.revokeObjectURL(thumbnailURL); errors.push(`${file.name}: ${error.message}`); }
+      }
+    } finally { this.busy = false; $("batchDateStatus").hidden = true; this.render(); }
+    if (errors.length) this.toast(errors[0] + (errors.length > 1 ? ` Ще помилок: ${errors.length - 1}.` : ""));
+    else this.toast(added ? `Додано фото: ${added}` : "Ці фото вже є в добірці");
+  }
+  remove(id) {
+    if (this.busy) return;
+    const p = this.photos.find(p => p.id === id); if (!p) return;
+    URL.revokeObjectURL(p.thumbnailURL); this.photos = this.photos.filter(p => p.id !== id);
+    $("batchDateStatus").hidden = true; this.render();
+  }
+  clear() { if (this.busy) return; this.photos.forEach(p => URL.revokeObjectURL(p.thumbnailURL)); this.photos = []; this.step = 0; $("batchDateStatus").hidden = true; this.render(); }
+  async cleanPhoto(photo) {
+    photo.error = "";
+    let canvas;
+    try {
+      const img = await loadImage(photo.file);
+      canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("Недостатньо пам’яті");
+      ctx.drawImage(img, 0, 0);
+      photo.clean = await MetaCodec.sanitize(await encode(canvas, "image/png"));
+      photo.saved = false;
+      // Rasterization bakes EXIF orientation into pixels and drops embedded thumbnails.
+    } catch (error) { photo.clean = null; photo.error = error.message; }
+    finally { if (canvas) canvas.width = canvas.height = 0; }
+  }
+  async cleanOne(id) {
+    if (this.busy) return; const p = this.photos.find(p => p.id === id); if (!p) return;
+    this.busy = true; this.workingId = id; this.render();
+    try { await this.cleanPhoto(p); } finally { this.busy = false; this.workingId = null; this.render(); }
+    this.toast(p.clean ? "Метадані фото очищено" : `Помилка: ${p.error}`);
+  }
+  async cleanAll() {
+    if (this.busy) return; this.busy = true; this.render();
+    try { for (const p of this.photos.filter(p => !p.clean)) { this.workingId = p.id; this.renderClean(); await this.cleanPhoto(p); this.renderClean(); } }
+    finally { this.busy = false; this.workingId = null; this.render(); }
+    this.toast(this.allClean() ? "Усю добірку очищено" : "Деякі фото не очищено. Спробуйте ще раз або зменште розмір.");
+  }
+  applyDates() {
+    const value = $("batchDate").value;
+    if (!validDate(value)) { $("batchDate").reportValidity(); this.toast("Вкажіть коректну дату й час"); return; }
+    const base = new Date(value), start = new Date(base); start.setHours(0, 0, 0, 0);
+    const end = new Date(base); end.setHours(23, 59, 0, 0);
+    for (const p of this.photos) {
+      const random = new Uint32Array(1); crypto.getRandomValues(random);
+      const delta = (random[0] % 11 - 5) * 60000;
+      p.date = dateValue(new Date(Math.max(start.getTime(), Math.min(end.getTime(), base.getTime() + delta)))); p.saved = false;
+    }
+    $("batchDateStatus").textContent = `Застосовано до ${this.photos.length} фото. Час можна переглянути нижче.`;
+    $("batchDateStatus").hidden = false; this.renderDates(); this.toast("Дату й випадковий час застосовано");
+  }
+  targetMime(photo) { return $("exportFormat").value === "original" ? photo.mime : `image/${$("exportFormat").value}`; }
+  outputName(photo) {
+    const mime = this.targetMime(photo);
+    if (mime === photo.mime) return photo.name;
+    const ext = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp" }[mime];
+    return photo.name.replace(/\.[^.]+$/, "") + ext;
+  }
+  async buildExport(photo) {
+    if (!photo.clean) throw new Error("Спочатку очистіть метадані");
+    let canvas;
+    try {
+      const mime = this.targetMime(photo); let blob = photo.clean;
+      if (mime !== "image/png") {
+        const img = await loadImage(photo.clean); canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("Недостатньо пам’яті");
+        if (mime === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+        ctx.drawImage(img, 0, 0); blob = await encode(canvas, mime, Number($("quality").value) / 100);
+        if (blob.type !== mime) throw new Error("Браузер не підтримує цей формат. Оберіть JPEG або PNG.");
+      }
+      blob = await MetaCodec.sanitize(blob, photo.date, photo.width, photo.height);
+      return new File([blob], this.outputName(photo), { type: mime, lastModified: photo.date ? new Date(photo.date).getTime() : Date.now() });
+    } finally { if (canvas) canvas.width = canvas.height = 0; }
+  }
+  async download(id, showOptions = false) {
+    if (this.busy) return; const photo = this.photos.find(p => p.id === id); if (!photo) return;
+    this.busy = true; this.workingId = id; this.render();
+    try {
+      const file = await this.buildExport(photo);
+      if (isIOS() || showOptions) this.openSave(photo, file);
+      else {
+        const url = URL.createObjectURL(file), a = make("a"); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+        this.markSaved(photo); this.toast("Файл передано на завантаження");
+      }
+    } catch (error) { this.toast(error.message); }
+    finally { this.busy = false; this.workingId = null; this.render(); }
+  }
+  openSave(photo, file) {
+    if (this.saveURL) URL.revokeObjectURL(this.saveURL);
+    this.saving = { photo, file }; this.saveURL = URL.createObjectURL(file);
+    $("savePreview").src = this.saveURL; $("saveName").textContent = `${file.name} · ${bytes(file.size)}`;
+    $("saveLink").href = this.saveURL; $("saveLink").download = file.name;
+    $("openImageLink").href = this.saveURL;
+    let canShare = false;
+    try { canShare = !!navigator.canShare?.({ files: [file] }); } catch (_) { /* File sharing is optional on insecure local origins. */ }
+    $("shareButton").hidden = !canShare; $("saveDialog").showModal();
+    document.body.style.overflow = "hidden";
+  }
+  async share() {
+    if (!this.saving) return;
+    const { photo, file } = this.saving;
+    try { await navigator.share({ files: [file] }); this.markSaved(photo); this.toast("Фото передано для збереження"); }
+    catch (error) { if (error.name !== "AbortError") this.toast("Скористайтеся завантаженням або затисніть прев’ю фото"); }
+  }
+  markSaved(photo) { photo.saved = true; this.renderExport(); }
+  card(photo) {
+    const card = make("article", "photo-card");
+    const img = make("img", "thumbnail"); img.src = photo.thumbnailURL; img.alt = ""; img.loading = "lazy";
+    const body = make("div", "photo-body"), name = make("p", "photo-name", photo.name); name.title = photo.name;
+    body.append(name); card.append(img, body); return { card, body };
+  }
+  renderUpload() {
+    $("photoCount").textContent = this.photos.length; $("clearButton").hidden = !this.photos.length; $("clearButton").disabled = this.busy;
+    $("emptyState").hidden = !!this.photos.length; $("uploadTitle").textContent = this.busy && this.step === 0 ? "Відкриваємо фото…" : this.photos.length ? "Додати ще фото" : "Додати фотографії";
+    $("uploadButton").disabled = this.busy;
+    const list = $("uploadList"); list.replaceChildren();
+    for (const p of this.photos) {
+      const { card, body } = this.card(p);
+      body.append(make("p", "photo-meta", `${p.width} × ${p.height} · ${bytes(p.size)}`));
+      if (p.clean) { const status = make("p", "status-clean", "Очищено"); status.prepend(icon("check")); body.append(status); }
+      const remove = make("button", "remove-button"); remove.append(icon("close")); remove.setAttribute("aria-label", `Прибрати ${p.name}`); remove.disabled = this.busy; remove.onclick = () => this.remove(p.id); card.append(remove); list.append(card);
+    }
+  }
+  renderClean() {
+    $("cleanCount").textContent = `${this.photos.filter(p => p.clean).length} / ${this.photos.length}`;
+    $("cleanAllButton").disabled = this.busy || this.allClean(); $("cleanAllButton").textContent = this.allClean() ? "Усе очищено" : "Очистити всі";
+    const list = $("cleanList"); list.replaceChildren();
+    for (const p of this.photos) {
+      const { card, body } = this.card(p);
+      body.append(make("p", p.clean ? "status-clean" : "photo-meta", p.clean ? "Метадані очищено" : p.error || "Очікує очищення"));
+      if (p.clean) { const mark = make("span", "status-mark"); mark.append(icon("check")); card.append(mark); }
+      else { const b = make("button", "small-button", this.busy && this.workingId === p.id ? "Очищення…" : "Очистити"); b.disabled = this.busy; b.setAttribute("aria-label", `Очистити ${p.name}`); b.onclick = () => this.cleanOne(p.id); card.append(b); }
+      list.append(card);
+    }
+  }
+  renderDates() {
+    const manual = this.mode === "manual";
+    $("batchMode").classList.toggle("selected", !manual); $("batchMode").setAttribute("aria-pressed", String(!manual));
+    $("manualMode").classList.toggle("selected", manual); $("manualMode").setAttribute("aria-pressed", String(manual)); $("batchDatePanel").hidden = manual;
+    const list = $("dateList"); list.replaceChildren();
+    for (const p of this.photos) {
+      const { card, body } = this.card(p); card.classList.add("date-card");
+      body.append(make("p", "date-label", dateLabel(p.date)));
+      if (manual) {
+        const wrap = make("div", "date-input-wrap"), label = make("label", "manual-date-label", "Дата й час зйомки"), input = make("input");
+        input.type = "datetime-local"; input.id = `date-${p.id}`; input.min = "1900-01-01T00:00"; input.max = "9999-12-31T23:59"; input.value = p.date; label.htmlFor = input.id;
+        input.onchange = () => {
+          if (input.value && !validDate(input.value)) { this.toast("Вкажіть коректну дату й час"); input.value = p.date; return; }
+          p.date = input.value; p.saved = false; body.querySelector(".date-label").textContent = dateLabel(p.date); $("batchDateStatus").hidden = true;
+        };
+        wrap.append(label, input); card.append(wrap);
+      }
+      list.append(card);
+    }
+  }
+  renderExport() {
+    const format = $("exportFormat").value;
+    $("qualityGroup").hidden = format === "png" || (format === "original" && this.photos.every(p => p.mime === "image/png"));
+    $("formatHint").textContent = format === "jpeg" ? "JPEG: прозорі ділянки матимуть біле тло." : format === "original" ? "Формат і назва збережуться. Файл буде створено з очищених пікселів." : "Прозорість зберігається. Назва та сама, зміниться лише розширення.";
+    $("exportCount").textContent = this.photos.length; $("exportFormat").disabled = this.busy; $("quality").disabled = this.busy;
+    const list = $("exportList"); list.replaceChildren();
+    for (const p of this.photos) {
+      const { card, body } = this.card(p); card.classList.add("download-card"); body.querySelector(".photo-name").textContent = this.outputName(p);
+      body.append(make("p", "photo-meta", dateLabel(p.date)));
+      if (p.saved) { const status = make("p", "status-clean", "Передано на збереження"); status.prepend(icon("check")); body.append(status); }
+      const b = make("button", "download-button", this.busy && this.workingId === p.id ? "Готуємо файл…" : "Завантажити");
+      b.prepend(icon("save")); b.disabled = this.busy || !p.clean; b.setAttribute("aria-label", `Завантажити ${this.outputName(p)}`); b.onclick = () => this.download(p.id); card.append(b);
+      const options = make("button", "text-button save-options", "Варіанти збереження"); options.disabled = this.busy || !p.clean; options.setAttribute("aria-label", `Варіанти збереження ${this.outputName(p)}`); options.onclick = () => this.download(p.id, true); card.append(options); list.append(card);
+    }
+  }
+  render() {
+    this.renderUpload(); this.renderClean(); this.renderDates(); this.renderExport();
+    document.querySelectorAll(".step").forEach((p, i) => p.hidden = i !== this.step);
+    $("stepEyebrow").textContent = ["ВАШ ОСОБИСТИЙ ФОТОПРОСТІР", "ПРИБИРАЄМО ЗАЙВЕ", "ОБИРАЄМО МОМЕНТ", "ФІНАЛЬНИЙ ДОТИК"][this.step];
+    $("stepCount").textContent = `0${this.step + 1} / 04`;
+    document.querySelectorAll("[data-step]").forEach((b, i) => { b.disabled = !this.allowed(i); b.classList.toggle("active", i === this.step); b.classList.toggle("completed", i < this.step); if (i === this.step) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current"); });
+    const b = $("nextButton"); b.hidden = this.step === 3; b.disabled = !this.allowed(this.step + 1); b.replaceChildren(document.createTextNode(["До очищення", "Додати дату", "До збереження"][this.step] || ""));
+    if (this.step < 3) b.append(icon(["spark", "date", "save"][this.step]));
+    $("nextHint").textContent = this.busy ? "Обробляємо на вашому пристрої…" : [this.photos.length ? `Фото в добірці: ${this.photos.length}` : "Додайте фото, щоб почати", this.allClean() ? "Усі фото очищено. Можна продовжувати." : "Очистіть кожне фото, щоб продовжити", "Дата необов’язкова. Можна продовжити без неї.", "Можна повернутися до будь-якого кроку"][this.step];
+  }
+}
+window.app = new MetaApp();
