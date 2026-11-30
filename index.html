@@ -15,8 +15,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="assets/icons/favicon-16.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css">
-  <script src="script.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=20261130.1">
+  <script src="audit.js?v=20261130.1" defer></script>
+  <script src="script.js?v=20261130.1" defer></script>
   <script src="pwa.js" defer></script>
 </head>
 <body>
@@ -68,6 +69,7 @@
       <section id="step-3" class="step" aria-labelledby="title-3" hidden>
         <h1 id="title-3" tabindex="-1">Все готово.<br><span>Заберіть своє.</span></h1><p class="lead">Чисті фото, знайомі назви.<br>Збережіть кожне на свій пристрій.</p>
         <div class="glass-card export-settings"><label for="exportFormat">Формат збереження</label><select id="exportFormat"><option value="jpeg">JPEG · .jpg</option><option value="original">Початковий формат</option><option value="png">PNG · .png</option><option value="webp">WebP · .webp</option></select><div id="qualityGroup"><div class="range-label"><label for="quality">Якість зображення</label><output id="qualityValue" for="quality">95%</output></div><input type="range" id="quality" min="70" max="100" value="95"></div><p id="formatHint" class="field-hint">JPEG: прозорі ділянки матимуть біле тло.</p></div>
+        <div class="glass-card metadata-settings"><label for="metadataPolicy">Метадані у готовому файлі</label><select id="metadataPolicy"><option value="date">Лише задана дата, якщо є</option><option value="none">Без метаданих, включно з датою</option></select><p id="metadataPolicyHint" class="field-hint"></p><p class="field-hint">Після кодування перевіряємо весь файл. Якщо аудит не пройдено, завантаження блокується. Перевірка v2026-11-30.1.</p></div>
         <div class="section-label"><h2>Готові до збереження <span id="exportCount" class="count">0</span></h2></div><div id="exportList" class="photo-list"></div>
         <div class="iphone-note"><svg><use href="#i-share"/></svg><p><strong>Зберігаєте на iPhone?</strong><br>Відкриємо фото в окремому вікні з кнопкою «Поділитися» та підказкою для збереження.</p></div>
       </section>

@@ -32,7 +32,7 @@ const MetaCodec = (() => {
     // One IFD0 DateTime plus an Exif IFD with DateTimeOriginal and DateTimeDigitized.
     const stamp = ascii(date.replace(/-/g, ":").replace("T", " ") + ":00\0");
     if (stamp.length !== 20) throw new Error("Некоректна дата");
-    const b = new Uint8Array(116), v = new DataView(b.buffer);
+    const b = new Uint8Array(108), v = new DataView(b.buffer);
     b.set(ascii("II")); v.setUint16(2, 42, true); v.setUint32(4, 8, true);
     function entry(at, tag, type, count, value) {
       v.setUint16(at, tag, true); v.setUint16(at + 2, type, true);
@@ -46,7 +46,7 @@ const MetaCodec = (() => {
     entry(52, 0x9004, 2, 20, 88);
     // IFD ends at 68; values are intentionally shared where they agree.
     b.set(stamp, 68); b.set(stamp, 88);
-    return b.slice(0, 108);
+    return b;
   }
   function jpeg(b, date) {
     if (b[0] !== 255 || b[1] !== 216) throw new Error("Некоректний JPEG");
@@ -55,17 +55,47 @@ const MetaCodec = (() => {
       const exif = join([ascii("Exif\0\0"), tiff(date)]);
       parts.push(new Uint8Array([255, 225]), number(exif.length + 2, 2), exif);
     }
-    let pos = 2;
+    let pos = 2, scan = false, frames = 0, scans = 0;
+    const technical = new Set([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf,0xc4,0xcc,0xda,0xdb,0xdc,0xdd,0xde,0xdf]);
     while (pos < b.length) {
+      let interruptedScan = false;
+      if (scan) {
+        // FF00 is a stuffed byte; RST0..7 belong to the compressed scan.
+        const start = pos;
+        while (pos < b.length) {
+          if (b[pos] !== 255) { pos++; continue; }
+          const markerStart = pos;
+          while (b[pos] === 255) pos++;
+          if (pos >= b.length) throw new Error("JPEG обірвано всередині сканування");
+          const code = b[pos];
+          if (code === 0 || (code >= 208 && code <= 215) || code === 1) { pos++; continue; }
+          pos = markerStart; break;
+        }
+        parts.push(b.slice(start, pos));
+        scan = false; interruptedScan = true;
+      }
       if (b[pos] !== 255) throw new Error("Пошкоджений JPEG");
-      const marker = b[pos + 1];
-      if (marker === 218 || marker === 217) { parts.push(b.slice(pos)); break; }
-      const length = (b[pos + 2] << 8) | b[pos + 3];
-      if (length < 2 || pos + 2 + length > b.length) throw new Error("Пошкоджений JPEG");
-      if (!(marker >= 224 && marker <= 239) && marker !== 254) parts.push(b.slice(pos, pos + 2 + length));
-      pos += 2 + length;
+      while (b[pos] === 255) pos++;
+      const marker = b[pos++];
+      if (marker === 217) {
+        if (!frames || !scans) throw new Error("JPEG не містить зображення");
+        parts.push(new Uint8Array([255, 217]));
+        return join(parts); // Never retain trailing bytes or a concatenated image.
+      }
+      if (marker === 1) { parts.push(new Uint8Array([255, 1])); continue; }
+      if (pos + 2 > b.length) throw new Error("Обірваний заголовок JPEG");
+      const length = (b[pos] << 8) | b[pos + 1];
+      if (length < 2 || pos + length > b.length) throw new Error("Пошкоджений JPEG");
+      if (!(marker >= 224 && marker <= 239) && marker !== 254) {
+        if (!technical.has(marker)) throw new Error("Непідтримуваний маркер JPEG");
+        parts.push(new Uint8Array([255, marker]), b.slice(pos, pos + length));
+        if (marker >= 192 && marker <= 207 && marker !== 196 && marker !== 204) frames++;
+        if (marker === 218) { scans++; scan = true; }
+        if (marker === 220 && interruptedScan) scan = true;
+      }
+      pos += length;
     }
-    return join(parts);
+    throw new Error("У JPEG відсутній завершальний маркер EOI");
   }
   function pngChunk(type, data) {
     const body = join([ascii(type), data]);
@@ -92,7 +122,10 @@ const MetaCodec = (() => {
       const type = text(b.slice(pos, pos + 4)), len = u32(b, pos + 4, true);
       if (pos + 8 + len > b.length) throw new Error("Пошкоджений WebP");
       const data = b.slice(pos + 8, pos + 8 + len);
-      if (type === "VP8X") { vp8x = data; flags = data[0] & 0x12; }
+      if (type === "VP8X") {
+        if (data[0] & 2) throw new Error("Анімований WebP не підтримується");
+        vp8x = data; flags = data[0] & 0x10;
+      }
       else if (["VP8 ", "VP8L", "ALPH"].includes(type)) {
         chunks.push(riffChunk(type, data));
         if (type === "ALPH" || (type === "VP8L" && data.length > 4 && (data[4] & 16))) flags |= 16;
@@ -127,7 +160,7 @@ const make = (tag, cls, text) => { const el = document.createElement(tag); if (c
 const bytes = n => n < 1024 * 1024 ? `${Math.round(n / 1024)} КБ` : `${(n / 1024 / 1024).toFixed(1)} МБ`;
 const dateValue = d => `${d.getFullYear().toString().padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const validDate = s => /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(s) && Number(s.slice(0, 4)) >= 1900 && !Number.isNaN(new Date(s).getTime()) && dateValue(new Date(s)) === s;
-const dateLabel = s => s ? new Intl.DateTimeFormat("uk-UA", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(s)) : "Без дати · метадані порожні";
+const dateLabel = s => s ? new Intl.DateTimeFormat("uk-UA", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(s)) : "Без дати";
 const loadImage = blob => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(blob), img = new Image();
   img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
@@ -169,9 +202,10 @@ class MetaApp {
     $("manualMode").onclick = () => this.setMode("manual");
     $("applyDateButton").onclick = () => this.applyDates();
     $("batchDate").oninput = () => { $("batchDateStatus").hidden = true; };
-    $("resetDatesButton").onclick = () => { this.photos.forEach(p => { p.date = ""; p.saved = false; }); $("batchDateStatus").hidden = true; this.render(); this.toast("Дати прибрано з усіх фото"); };
-    $("exportFormat").onchange = () => { this.photos.forEach(p => p.saved = false); this.render(); };
-    $("quality").oninput = () => { $("qualityValue").value = `${$("quality").value}%`; this.photos.forEach(p => p.saved = false); };
+    $("resetDatesButton").onclick = () => { this.photos.forEach(p => { p.date = ""; p.saved = false; p.audit = null; }); $("batchDateStatus").hidden = true; this.render(); this.toast("Дати прибрано з усіх фото"); };
+    $("exportFormat").onchange = () => { this.photos.forEach(p => { p.saved = false; p.audit = null; }); this.render(); };
+    $("metadataPolicy").onchange = () => { this.photos.forEach(p => { p.saved = false; p.audit = null; }); this.renderExport(); };
+    $("quality").oninput = () => { $("qualityValue").value = `${$("quality").value}%`; this.photos.forEach(p => { p.saved = false; p.audit = null; }); this.renderExport(); };
     $("helpButton").onclick = () => $("helpDialog").showModal();
     document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => $(b.dataset.close).close());
     document.querySelectorAll("dialog").forEach(d => { d.addEventListener("close", () => { document.body.style.overflow = ""; }); d.addEventListener("click", e => { if (e.target === d && e.clientY < d.getBoundingClientRect().top) d.close(); }); });
@@ -235,7 +269,7 @@ class MetaApp {
       const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("Недостатньо пам’яті");
       ctx.drawImage(img, 0, 0);
       photo.clean = await MetaCodec.sanitize(await encode(canvas, "image/png"));
-      photo.saved = false;
+      photo.saved = false; photo.audit = null;
       // Rasterization bakes EXIF orientation into pixels and drops embedded thumbnails.
     } catch (error) { photo.clean = null; photo.error = error.message; }
     finally { if (canvas) canvas.width = canvas.height = 0; }
@@ -260,12 +294,13 @@ class MetaApp {
     for (const p of this.photos) {
       const random = new Uint32Array(1); crypto.getRandomValues(random);
       const delta = (random[0] % 11 - 5) * 60000;
-      p.date = dateValue(new Date(Math.max(start.getTime(), Math.min(end.getTime(), base.getTime() + delta)))); p.saved = false;
+      p.date = dateValue(new Date(Math.max(start.getTime(), Math.min(end.getTime(), base.getTime() + delta)))); p.saved = false; p.audit = null;
     }
     $("batchDateStatus").textContent = `Застосовано до ${this.photos.length} фото. Час можна переглянути нижче.`;
     $("batchDateStatus").hidden = false; this.renderDates(); this.toast("Дату й випадковий час застосовано");
   }
   targetMime(photo) { return $("exportFormat").value === "original" ? photo.mime : `image/${$("exportFormat").value}`; }
+  exportDate(photo) { return $("metadataPolicy").value === "none" ? "" : photo.date; }
   outputName(photo) {
     const mime = this.targetMime(photo);
     if (mime === photo.mime) return photo.name;
@@ -284,9 +319,23 @@ class MetaApp {
         ctx.drawImage(img, 0, 0); blob = await encode(canvas, mime, Number($("quality").value) / 100);
         if (blob.type !== mime) throw new Error("Браузер не підтримує цей формат. Оберіть JPEG або PNG.");
       }
-      blob = await MetaCodec.sanitize(blob, photo.date, photo.width, photo.height);
-      return new File([blob], this.outputName(photo), { type: mime, lastModified: photo.date ? new Date(photo.date).getTime() : Date.now() });
+      const exportDate = this.exportDate(photo);
+      blob = await MetaCodec.sanitize(blob, exportDate, photo.width, photo.height);
+      const file = new File([blob], this.outputName(photo), { type: mime, lastModified: Date.now() });
+      // Inspect the exact File later passed to download/share. No fallback to
+      // the original or to an unaudited encoder result is permitted.
+      if (!window.MetaAudit) throw new Error("Перевірка файлу недоступна. Оновіть застосунок.");
+      photo.audit = await window.MetaAudit.verify(file, exportDate);
+      return file;
     } finally { if (canvas) canvas.width = canvas.height = 0; }
+  }
+  async verifyPhoto(id) {
+    if (this.busy) return;
+    const photo = this.photos.find(p => p.id === id); if (!photo) return;
+    this.busy = true; this.workingId = id; photo.audit = null; this.render();
+    try { await this.buildExport(photo); this.toast("Готовий файл пройшов побайтовий аудит"); }
+    catch (error) { photo.audit = null; this.toast(error.message); }
+    finally { this.busy = false; this.workingId = null; this.render(); }
   }
   async download(id, showOptions = false) {
     if (this.busy) return; const photo = this.photos.find(p => p.id === id); if (!photo) return;
@@ -298,13 +347,13 @@ class MetaApp {
         const url = URL.createObjectURL(file), a = make("a"); a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
         this.markSaved(photo); this.toast("Файл передано на завантаження");
       }
-    } catch (error) { this.toast(error.message); }
+    } catch (error) { photo.audit = null; this.toast(error.message); }
     finally { this.busy = false; this.workingId = null; this.render(); }
   }
   openSave(photo, file) {
     if (this.saveURL) URL.revokeObjectURL(this.saveURL);
     this.saving = { photo, file }; this.saveURL = URL.createObjectURL(file);
-    $("savePreview").src = this.saveURL; $("saveName").textContent = `${file.name} · ${bytes(file.size)}`;
+    $("savePreview").src = this.saveURL; $("saveName").textContent = `${file.name} · ${bytes(file.size)} · Аудит пройдено`;
     $("saveLink").href = this.saveURL; $("saveLink").download = file.name;
     $("openImageLink").href = this.saveURL;
     let canShare = false;
@@ -362,7 +411,7 @@ class MetaApp {
         input.type = "datetime-local"; input.id = `date-${p.id}`; input.min = "1900-01-01T00:00"; input.max = "9999-12-31T23:59"; input.value = p.date; label.htmlFor = input.id;
         input.onchange = () => {
           if (input.value && !validDate(input.value)) { this.toast("Вкажіть коректну дату й час"); input.value = p.date; return; }
-          p.date = input.value; p.saved = false; body.querySelector(".date-label").textContent = dateLabel(p.date); $("batchDateStatus").hidden = true;
+          p.date = input.value; p.saved = false; p.audit = null; body.querySelector(".date-label").textContent = dateLabel(p.date); $("batchDateStatus").hidden = true;
         };
         wrap.append(label, input); card.append(wrap);
       }
@@ -373,15 +422,31 @@ class MetaApp {
     const format = $("exportFormat").value;
     $("qualityGroup").hidden = format === "png" || (format === "original" && this.photos.every(p => p.mime === "image/png"));
     $("formatHint").textContent = format === "jpeg" ? "JPEG: прозорі ділянки матимуть біле тло." : format === "original" ? "Формат і назва збережуться. Файл буде створено з очищених пікселів." : "Прозорість зберігається. Назва та сама, зміниться лише розширення.";
-    $("exportCount").textContent = this.photos.length; $("exportFormat").disabled = this.busy; $("quality").disabled = this.busy;
+    $("exportCount").textContent = this.photos.length; $("exportFormat").disabled = this.busy; $("quality").disabled = this.busy; $("metadataPolicy").disabled = this.busy;
+    $("metadataPolicyHint").textContent = $("metadataPolicy").value === "none" ? "У готовому файлі не буде EXIF, дат, GPS, XMP чи мініатюри. Дати з попереднього кроку не експортуються." : "Якщо дату задано, додаємо лише DateTime, DateTimeOriginal та DateTimeDigitized. Без дати — без EXIF. Мініатюри й сторонні теги заборонені.";
     const list = $("exportList"); list.replaceChildren();
     for (const p of this.photos) {
       const { card, body } = this.card(p); card.classList.add("download-card"); body.querySelector(".photo-name").textContent = this.outputName(p);
-      body.append(make("p", "photo-meta", dateLabel(p.date)));
+      body.append(make("p", "photo-meta", dateLabel(this.exportDate(p))));
+      body.append(make("p", p.audit ? "status-clean" : "photo-meta", p.audit ? `Аудит пройдено · ${p.audit.dateTags ? "лише 3 поля дати" : "без метаданих"}` : "Готовий файл ще не перевірено"));
       if (p.saved) { const status = make("p", "status-clean", "Передано на збереження"); status.prepend(icon("check")); body.append(status); }
       const b = make("button", "download-button", this.busy && this.workingId === p.id ? "Готуємо файл…" : "Завантажити");
       b.prepend(icon("save")); b.disabled = this.busy || !p.clean; b.setAttribute("aria-label", `Завантажити ${this.outputName(p)}`); b.onclick = () => this.download(p.id); card.append(b);
-      const options = make("button", "text-button save-options", "Варіанти збереження"); options.disabled = this.busy || !p.clean; options.setAttribute("aria-label", `Варіанти збереження ${this.outputName(p)}`); options.onclick = () => this.download(p.id, true); card.append(options); list.append(card);
+      const check = make("button", "text-button", "Перевірити готовий файл"); check.disabled = this.busy || !p.clean; check.setAttribute("aria-label", `Перевірити ${this.outputName(p)}`); check.onclick = () => this.verifyPhoto(p.id); card.append(check);
+      const options = make("button", "text-button save-options", "Варіанти збереження"); options.disabled = this.busy || !p.clean; options.setAttribute("aria-label", `Варіанти збереження ${this.outputName(p)}`); options.onclick = () => this.download(p.id, true); card.append(options);
+      if (p.audit) {
+        const details = make("details", "audit-details"), summary = make("summary", "", "Побайтовий звіт"), a = p.audit;
+        const report = make("pre", "audit-report", [
+          `Версія перевірки: ${a.version}`, `Формат: ${a.format}`, `Розмір: ${a.size} байтів`,
+          `EXIF-блоків: ${a.exifBlocks}`, `Полів дати: ${a.dateTags}`, `Мініатюр: ${a.thumbnails}`, `Байтів після кінця: ${a.trailingBytes}`,
+          a.date ? `Дата: ${a.date.replace("T", " ")} (локальна, без часового поясу)` : "Дату не записано",
+          a.segments ? `Сегменти: ${a.segments.map(s => s.marker).join(" ")}` : `Чанки: ${a.chunks.join(" ")}`,
+          a.sha256 ? `SHA-256: ${a.sha256}` : "SHA-256 недоступний у цьому браузері",
+          "Перевірено файл до передавання браузеру / iOS. Галерея, месенджер або сервіс можуть змінити його після збереження."
+        ].join("\n"));
+        details.append(summary, report); card.append(details);
+      }
+      list.append(card);
     }
   }
   render() {
@@ -396,3 +461,4 @@ class MetaApp {
   }
 }
 window.app = new MetaApp();
+

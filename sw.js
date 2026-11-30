@@ -1,9 +1,9 @@
 "use strict";
 
 const CACHE_PREFIX = "meta-cleaner-shell-";
-const CACHE_NAME = CACHE_PREFIX + "v1";
+const CACHE_NAME = CACHE_PREFIX + "v2-audit-2026-11-30";
 const SHELL = [
-  "./", "./index.html", "./style.css", "./script.js", "./pwa.js", "./manifest.webmanifest",
+  "./", "./index.html", "./style.css?v=20261130.1", "./audit.js?v=20261130.1", "./script.js?v=20261130.1", "./pwa.js", "./manifest.webmanifest",
   "./assets/nav-photo.png", "./assets/nav-clean.png", "./assets/nav-date.png", "./assets/nav-save.png",
   "./assets/icons/icon-192.png", "./assets/icons/icon-512.png", "./assets/icons/icon-maskable-512.png",
   "./assets/icons/apple-touch-icon.png", "./assets/icons/favicon-32.png", "./assets/icons/favicon-16.png"
